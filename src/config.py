@@ -61,13 +61,16 @@ def get_firefox_profile_path() -> str:
 
 def get_headless() -> bool:
     """
-    Gets the headless flag from the config file.
+    Gets the headless flag from the config file, or forces it to True if running in Docker.
 
     Returns:
         headless (bool): The headless flag
     """
+    if os.environ.get("MPV2_DOCKER_ENV") == "1":
+        return True
+
     with open(os.path.join(ROOT_DIR, "config.json"), "r") as file:
-        return json.load(file)["headless"]
+        return json.load(file).get("headless", False)
 
 def get_ollama_base_url() -> str:
     """

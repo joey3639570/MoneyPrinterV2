@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MoneyPrinterV2 Dashboard</title>
+    <!-- Use Tailwind CSS for quick styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 font-sans text-gray-800">
+
+    <div class="container mx-auto px-4 py-8 max-w-5xl">
+        <h1 class="text-4xl font-bold mb-8 text-center text-blue-600">MoneyPrinterV2 Dashboard</h1>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            
+            <!-- Accounts Panel -->
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-2xl font-semibold mb-4 border-b pb-2">Configured Accounts</h2>
+                
+                <h3 class="text-xl font-medium mt-4 mb-2 text-red-500">YouTube</h3>
+                <ul id="yt-accounts-list" class="space-y-3">
+                    <li class="text-gray-500 italic">Loading accounts...</li>
+                </ul>
+
+                <h3 class="text-xl font-medium mt-6 mb-2 text-blue-400">Twitter</h3>
+                <ul id="tw-accounts-list" class="space-y-3">
+                    <li class="text-gray-500 italic">Loading accounts...</li>
+                </ul>
+            </div>
+
+            <!-- Active Tasks Panel -->
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-2xl font-semibold mb-4 border-b pb-2">Active Tasks</h2>
+                <div id="tasks-container" class="space-y-4">
+                    <p class="text-gray-500 italic">No active tasks.</p>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        const activeTasks = new Map(); // Stores task_id -> { platform, nickname, intervalId }
+
+        // Fetch and render accounts on load
+        async function loadAccounts() {
+            try {
+                const response = await fetch('/api/accounts');
+                const data = await response.json();
+                
+                renderAccountsList('yt-accounts-list', data.youtube, 'youtube');
+                renderAccountsList('tw-accounts-list', data.twitter, 'twitter');
+            } catch (error) {
+                console.error("Failed to load accounts:", error);
+                document.getElementById('yt-accounts-list').innerHTML = `<li class="text-red-500">Failed to load. Is API running?</li>`;
+                document.getElementById('tw-accounts-list').innerHTML = `<li class="text-red-500">Failed to load. Is API running?</li>`;
+            }
+        }
+
+        function renderAccountsList(elementId, accounts, platform) {
+            const ul = document.getElementById(elementId);
+            ul.innerHTML = '';
+            
+            if (!accounts || accounts.length === 0) {
+                ul.innerHTML = `<li class="text-gray-500 italic">No ${platform} accounts configured.</li>`;
+                return;
+            }
+
+            accounts.forEach(acc => {
+                const li = document.createElement('li');
+                li.className = "flex justify-between items-center bg-gray-50 p-3 rounded border";
+                
+                const btnColor = platform === 'youtube' ? 'bg-red-500 hover:bg-red-600' : 'bg-blue-400 hover:bg-blue-500';
+                const btnText = platform === 'youtube' ? 'Generate Short' : 'Post Tweet';
+
+                li.innerHTML = `
+                    <div>
+                        <span class="font-bold">${acc.nickname}</span>
+                        <p class="text-sm text-gray-600">${platform === 'youtube' ? acc.niche : acc.topic}</p>
+                    </div>
+                    <button onclick="triggerTask('${platform}', '${acc.id}', '${acc.nickname}')" 
+                            class="${btnColor} text-white px-4 py-2 rounded shadow transition text-sm font-medium">
+                        ${btnText}
+                    </button>
+                `;
+                ul.appendChild(li);
+            });
+        }
+
+        async function triggerTask(platform, uuid, nickname) {
+            try {
+                const response = await fetch(`/api/generate/${platform}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ account_uuid: uuid })
+                });
+                const data = await response.json();
+                
+                if (data.task_id) {
+                    monitorTask(data.task_id, platform, nickname);
+                } else {
+                    alert('Error: ' + JSON.stringify(data));
+                }
+            } catch (error) {
+                alert('Request failed: ' + error);
+            }
+        }
+
+        function monitorTask(taskId, platform, nickname) {
+            // Remove full "no active tasks" message if exists
+            const container = document.getElementById('tasks-container');
+            if (activeTasks.size === 0) {
+                container.innerHTML = ''; 
+            }
+
+            // Create DOM element for task
+            const taskDiv = document.createElement('div');
+            taskDiv.id = `task-${taskId}`;
+            taskDiv.className = "bg-gray-50 p-4 rounded border border-l-4 border-yellow-500";
+            taskDiv.innerHTML = `
+                <div class="flex justify-between mb-2">
+                    <span class="font-bold text-gray-700">${platform.toUpperCase()} - ${nickname}</span>
+                    <span id="status-${taskId}" class="text-xs font-mono bg-yellow-100 text-yellow-800 px-2 py-1 rounded">PENDING</span>
+                </div>
+                <p id="msg-${taskId}" class="text-sm text-gray-600 font-mono">Waiting for worker...</p>
+            `;
+            container.appendChild(taskDiv);
+
+            // Start polling
+            const intervalId = setInterval(() => checkTaskStatus(taskId), 2000);
+            activeTasks.set(taskId, { intervalId, element: taskDiv });
+        }
+
+        async function checkTaskStatus(taskId) {
+            try {
+                const response = await fetch(`/api/tasks/${taskId}`);
+                const data = await response.json();
+                
+                const statusBadge = document.getElementById(`status-${taskId}`);
+                const msgBox = document.getElementById(`msg-${taskId}`);
+                
+                if (!statusBadge || !msgBox) {
+                    clearInterval(activeTasks.get(taskId).intervalId);
+                    return;
+                }
+
+                statusBadge.innerText = data.status;
+                
+                if (data.status) {
+                    msgBox.innerText = data.status; // from celery meta logic
+                }
+                if (data.error) {
+                    msgBox.innerText = "Error: " + data.error;
+                    msgBox.className = "text-sm text-red-600 font-mono";
+                }
+
+                if (data.status === 'SUCCESS') {
+                    statusBadge.className = "text-xs font-mono bg-green-100 text-green-800 px-2 py-1 rounded";
+                    msgBox.innerText = "Task completed successfully!";
+                    activeTasks.get(taskId).element.classList.replace('border-yellow-500', 'border-green-500');
+                    clearInterval(activeTasks.get(taskId).intervalId);
+                } 
+                else if (data.status === 'FAILURE') {
+                    statusBadge.className = "text-xs font-mono bg-red-100 text-red-800 px-2 py-1 rounded";
+                    activeTasks.get(taskId).element.classList.replace('border-yellow-500', 'border-red-500');
+                    clearInterval(activeTasks.get(taskId).intervalId);
+                }
+                else if (data.status === 'PROGRESS' || data.status === 'STARTED') {
+                    statusBadge.className = "text-xs font-mono bg-blue-100 text-blue-800 px-2 py-1 rounded";
+                    activeTasks.get(taskId).element.classList.replace('border-yellow-500', 'border-blue-500');
+                }
+
+            } catch (error) {
+                console.error(`Failed to check task ${taskId}`, error);
+            }
+        }
+
+        // Init
+        loadAccounts();
+    </script>
+</body>
+</html>
